@@ -17,6 +17,19 @@
                 chunkSize: 1000000,  // chunk size 1,000,000 bytes (~1MB)
                 retryChunks: true,   // retry chunks on failure
                 retryChunksLimit: 3, // retry maximum of 3 times (default is 3)
+                init: function () {
+                    // Once every queued file is done, show the links to the ones that made it.
+                    var uploaded = [];
+                    this.on('success', function (file) { uploaded.push(file.name); });
+                    this.on('queuecomplete', function () {
+                        if (!uploaded.length) { return; }
+                        var params = new URLSearchParams();
+                        uploaded.forEach(function (name) { params.append('name', name); });
+                        var remux = document.querySelector('#my-dropzone [name=ReMuxMovToMP4]');
+                        if (remux && remux.checked) { params.append('remux', '1'); }
+                        window.location = '/public_content/uploaded?' + params.toString();
+                    });
+                },
         };
 </script>
 </head>

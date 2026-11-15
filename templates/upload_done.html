@@ -1,0 +1,92 @@
+{% extends 'base.html' %}
+
+{% block title %}Uploaded{% endblock %}
+
+{% block content %}
+<style>
+  .up-item { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius);
+             padding:14px 16px; margin:12px 0; max-width:760px; }
+  .up-name { font-weight:600; word-break:break-all; }
+  .up-meta { font-size:.82rem; color:var(--muted); margin:2px 0 10px; }
+  .up-link { display:flex; gap:8px; }
+  .up-link input { flex:1; min-width:0; padding:8px; border:1px solid var(--border); border-radius:5px;
+                   font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:.85rem; }
+  .up-copy { padding:8px 16px; background:var(--brand); color:#fff; border:none; border-radius:5px;
+             cursor:pointer; white-space:nowrap; min-width:92px; }
+  .up-copy.done { background:#2e7d32; }
+  .up-preview { margin-top:12px; }
+  .up-preview img, .up-preview video { max-width:100%; max-height:320px; border-radius:6px; display:block; }
+  .up-warn { background:#fdf3e1; border:1px solid #f0c987; color:#8a5a00; padding:10px 14px; border-radius:6px; max-width:760px; }
+  .up-nav { margin-top:20px; display:flex; gap:16px; flex-wrap:wrap; }
+</style>
+
+<h2>{% if remux %}Sent for conversion{% else %}Uploaded{% endif %}</h2>
+
+{% if remux %}
+  <p class="up-warn">
+    The .mov went to the internal bucket for .mov → .mp4 conversion, so it doesn't have a public link yet.
+    It will show up in Public CDN Content once the conversion finishes.
+  </p>
+  {% for item in items %}
+    <div class="up-item">
+      <div class="up-name">{{ item.key }}</div>
+      <div class="up-meta">{% if item.size is not none %}{{ item.size | filesizeformat }} received{% else %}not found in the internal bucket{% endif %}</div>
+    </div>
+  {% endfor %}
+{% else %}
+  {% for item in items %}
+    {% set url = 'https://pub.cmh.sh/' ~ item.key %}
+    <div class="up-item">
+      <div class="up-name">{{ item.key }}</div>
+      <div class="up-meta">
+        {% if item.size is not none %}{{ item.size | filesizeformat }}{% else %}⚠️ not found in the bucket yet{% endif %}
+        {% if item.expires_at %} · expires {{ item.expires_at }}{% endif %}
+      </div>
+      <div class="up-link">
+        <input type="text" readonly value="{{ url }}" onclick="this.select()" aria-label="Public URL for {{ item.key }}">
+        <button type="button" class="up-copy" data-url="{{ url }}">Copy link</button>
+      </div>
+      {% if item.size is not none and (item.is_image or item.is_video) %}
+        <div class="up-preview">
+          {% if item.is_image %}
+            <img src="{{ url }}" alt="{{ item.key }}">
+          {% else %}
+            <video src="{{ url }}" controls preload="metadata"></video>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+  {% else %}
+    <p class="up-warn">No uploaded file was named in the link, so there's nothing to show.</p>
+  {% endfor %}
+{% endif %}
+
+<div class="up-nav">
+  <a href="{{ url_for('public_content') }}">Public CDN Content</a>
+  <a href="{{ url_for('public_content_large') }}">Upload a large file</a>
+  <a href="{{ url_for('public_content_gallery') }}">Content Gallery</a>
+  <a href="/post">Posts</a>
+</div>
+
+<script>
+  document.querySelectorAll('.up-copy').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var url = btn.dataset.url;
+      var input = btn.parentNode.querySelector('input');
+      function done() {
+        btn.textContent = 'Copied ✓';
+        btn.classList.add('done');
+        setTimeout(function () { btn.textContent = 'Copy link'; btn.classList.remove('done'); }, 2000);
+      }
+      // navigator.clipboard needs a secure context; fall back to selecting the field.
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(url).then(done, function () { input.select(); document.execCommand('copy'); done(); });
+      } else {
+        input.select();
+        document.execCommand('copy');
+        done();
+      }
+    });
+  });
+</script>
+{% endblock %}

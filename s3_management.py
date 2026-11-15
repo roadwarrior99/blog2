@@ -55,5 +55,12 @@ def s3_upload_file(tempfile,filename,_bucket_name=bucket_name):
                       ,Bucket=_bucket_name
                       ,Key=secure_filename(filename))
 
+def s3_object_size(key, _bucket_name=bucket_name):
+    """Size in bytes of an object, or None if it doesn't exist."""
+    try:
+        return s3.head_object(Bucket=_bucket_name, Key=key)["ContentLength"]
+    except s3.exceptions.ClientError:
+        return None
+
 def s3_remove_file(filename, _bucket_name=bucket_name):
      s3.delete_object(Bucket=_bucket_name, Key=filename)
