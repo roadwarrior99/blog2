@@ -2,7 +2,7 @@ from crypt import methods
 
 import flask
 import flask_session
-from flask import Flask, request, Blueprint, render_template, make_response,redirect,session
+from flask import Flask, request, Blueprint, render_template, make_response,redirect,session,url_for
 #from flask import session as login_session
 import sqlite3
 import yaml
@@ -28,6 +28,7 @@ from s3_management import s3_upload_file
 from s3_management import create_folder
 import boto3
 from s3_management import s3_remove_file
+from s3_management import s3_object_size
 from dotenv import load_dotenv
 import image_processing
 import range_retro
@@ -658,7 +659,7 @@ def public_content_file_upload():
             #new_img.append(image_processing.convert_mov_to_mp4(file.stream, file.filename))
             logger.info(f"S3 Start Transfer to internal bucket {internal_bucket} of file {file.filename}")
             s3_upload_file(file,file.filename,internal_bucket)
-            return render_template("save.html")
+            return redirect(url_for('public_content_uploaded', name=secure_filename(file.filename), remux=1))
         uploaded_keys = []
         if len(new_img) > 0:
             for img_file,filename in new_img:
@@ -682,11 +683,38 @@ def public_content_file_upload():
             conn.commit()
             conn.close()
         logger.info("S3 file uploaded: {0}".format(file.filename))
-        return render_template("save.html")
+        # Redirect (not render) so a refresh doesn't re-submit the upload.
+        return redirect(url_for('public_content_uploaded', name=uploaded_keys))
     else:
         logger.error("Upload hit without a sending a file.")
         #else:
         #    return render_template("file_error.html")
+
+
+@app.route('/public_content/uploaded', methods=['GET'])
+@flask_login.login_required
+def public_content_uploaded():
+    """Confirmation page after an upload: public link + copy button for each file.
+
+    Both the regular form (redirect) and the Dropzone large uploader (JS, on
+    queue complete) land here with ?name=<file>[&name=...][&remux=1].
+    """
+    remux = bool(request.args.get('remux'))
+    keys = [secure_filename(n) for n in request.args.getlist('name') if secure_filename(n)]
+    conn = sqlite3.connect(db_path)
+    items = []
+    for key in keys:
+        row = conn.execute("SELECT expires_at FROM media_expiration WHERE s3_key=?", [key]).fetchone()
+        ext = key.rsplit('.', 1)[-1].lower() if '.' in key else ''
+        items.append({
+            'key': key,
+            'size': s3_object_size(key, internal_bucket) if remux else s3_object_size(key),
+            'expires_at': row[0] if row else None,
+            'is_image': ext in ['jpg', 'jpeg', 'png', 'gif', 'webp'],
+            'is_video': ext in ['mp4', 'webm'],
+        })
+    conn.close()
+    return render_template("upload_done.html", items=items, remux=remux)
 
 @app.route('/public_content', methods=['GET'])
 @flask_login.login_required
@@ -908,6 +936,8 @@ def cleanup_expired_media():
     for s3_key in expired:
         try:
             s3_remove_file(s3_key)
+            # Drop the generated preview GIF too, or it lingers in the bucket.
+            s3_remove_file(s3_key.rsplit('.', 1)[0] + PREVIEW_SUFFIX)
             conn.execute("DELETE FROM media_expiration WHERE s3_key=?", [s3_key])
             deleted.append(s3_key)
             logger.info(f"Expired media deleted: {s3_key}")
