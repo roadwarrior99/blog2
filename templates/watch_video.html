@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="dark">
+{% if video %}
+  {% set caption = video.title or ('@' ~ video.uploader if video.uploader else video.key) %}
+  {% set short_title = caption | truncate(70, True, '…') %}
+  {% set byline = ('Video by @' ~ video.uploader) if video.uploader else 'Shared video' %}
+  <title>{{ short_title }}</title>
+  <meta name="description" content="{{ byline }}">
+  <meta property="og:site_name" content="Measure Twice, Deploy Once">
+  <meta property="og:type" content="video.other">
+  <meta property="og:title" content="{{ short_title }}">
+  <meta property="og:description" content="{{ byline }}">
+  <meta property="og:url" content="{{ video.page_url }}">
+  <meta property="og:video" content="{{ video.file_url }}">
+  <meta property="og:video:secure_url" content="{{ video.file_url }}">
+  <meta property="og:video:type" content="{{ video.content_type }}">
+  <meta property="og:video:width" content="{{ video.width }}">
+  <meta property="og:video:height" content="{{ video.height }}">
+  {% if video.thumb_url %}
+  <meta property="og:image" content="{{ video.thumb_url }}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="{{ video.thumb_url }}">
+  {% else %}
+  <meta name="twitter:card" content="summary">
+  {% endif %}
+  <meta name="twitter:title" content="{{ short_title }}">
+  <meta name="twitter:description" content="{{ byline }}">
+{% else %}
+  <title>{% if expired %}Video expired{% else %}Video not found{% endif %}</title>
+{% endif %}
+  <style>
+    :root {
+      --bg: #0b0b0d;
+      --panel: #16161a;
+      --text: #f2f2f4;
+      --muted: #9a9aa3;
+      --border: #2a2a31;
+      --accent: #fe2c55;
+      --ok: #25c26e;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--text);
+                 font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    a { color: var(--text); }
+    .top { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px;
+           border-bottom: 1px solid var(--border); }
+    .top a { text-decoration: none; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .stage { display: flex; gap: 32px; justify-content: center; align-items: flex-start; padding: 24px 16px; }
+    .player { position: relative; background: #000; border-radius: 12px; overflow: hidden; flex-shrink: 0; }
+    .player video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
+    .info { width: 340px; max-width: 100%; background: var(--panel); border: 1px solid var(--border);
+            border-radius: 12px; padding: 18px; }
+    .who { font-weight: 700; font-size: 1.05rem; }
+    .who-sub { color: var(--muted); font-size: .85rem; margin-top: 2px; }
+    .caption { white-space: pre-wrap; word-break: break-word; line-height: 1.45; margin: 14px 0;
+               max-height: 40vh; overflow-y: auto; }
+    .meta { color: var(--muted); font-size: .82rem; margin: 6px 0; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    .btn { appearance: none; border: 1px solid var(--border); background: transparent; color: var(--text);
+           padding: 9px 14px; border-radius: 8px; font: inherit; font-size: .9rem; cursor: pointer;
+           text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+    .btn:hover { border-color: var(--muted); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.primary.done { background: var(--ok); border-color: var(--ok); }
+    .gone { max-width: 480px; margin: 18vh auto; text-align: center; padding: 0 16px; }
+    .gone h1 { font-size: 1.4rem; }
+    .gone p { color: var(--muted); }
+
+    @media (max-width: 800px) {
+      .stage { flex-direction: column; align-items: center; gap: 0; padding: 0 0 24px; }
+      .player { border-radius: 0; }
+      .info { width: 100%; border-radius: 0; border-left: 0; border-right: 0; border-top: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <a href="/">#!/bin/cmh</a>
+  </div>
+
+{% if video %}
+  {# Sized from the video's real aspect ratio (TikTok is usually 9:16):
+     fill the viewport height on desktop, the width on phones. #}
+  <style>
+    .player { aspect-ratio: {{ video.width }} / {{ video.height }};
+              height: min(calc(100dvh - 110px), 960px); max-width: 100%; }
+    @media (max-width: 800px) {
+      .player { height: auto; width: min(100vw, calc(82dvh * {{ video.width }} / {{ video.height }})); }
+    }
+  </style>
+  <main class="stage">
+    <div class="player">
+      <video controls playsinline loop preload="metadata"
+             {% if video.thumb_url %}poster="{{ video.thumb_url }}"{% endif %}
+             width="{{ video.width }}" height="{{ video.height }}">
+        <source src="{{ video.file_url }}" type="{{ video.content_type }}">
+        Your browser can't play this video. <a href="{{ video.file_url }}">Open the file</a> instead.
+      </video>
+    </div>
+
+    <aside class="info">
+      {% if video.uploader %}
+        <div class="who">@{{ video.uploader }}</div>
+        {% if video.channel and video.channel != video.uploader %}<div class="who-sub">{{ video.channel }}</div>{% endif %}
+      {% endif %}
+      {% if video.title %}<div class="caption">{{ video.title }}</div>{% endif %}
+      {% if video.expires_at %}<div class="meta">Available until {{ video.expires_at }}</div>{% endif %}
+      <div class="actions">
+        <button type="button" class="btn primary" id="copy-btn" data-copy="{{ video.page_url }}">Copy link</button>
+        <button type="button" class="btn" id="share-btn" hidden>Share</button>
+        {% if video.source_url %}<a class="btn" href="{{ video.source_url }}" target="_blank" rel="noopener noreferrer">Original ↗</a>{% endif %}
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    (function () {
+      var copyBtn = document.getElementById('copy-btn');
+      copyBtn.addEventListener('click', function () {
+        var url = copyBtn.dataset.copy;
+        function done() {
+          copyBtn.textContent = 'Copied ✓';
+          copyBtn.classList.add('done');
+          setTimeout(function () { copyBtn.textContent = 'Copy link'; copyBtn.classList.remove('done'); }, 2000);
+        }
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(url).then(done, function () { window.prompt('Copy this link:', url); });
+        } else {
+          window.prompt('Copy this link:', url);
+        }
+      });
+      // Native share sheet where available (mostly phones).
+      var shareBtn = document.getElementById('share-btn');
+      if (navigator.share) {
+        shareBtn.hidden = false;
+        shareBtn.addEventListener('click', function () {
+          navigator.share({ title: document.title, url: copyBtn.dataset.copy }).catch(function () {});
+        });
+      }
+    })();
+  </script>
+{% else %}
+  <div class="gone">
+    {% if expired %}
+      <h1>This video has expired</h1>
+      <p>It was only shared for a limited time and is no longer available.</p>
+    {% else %}
+      <h1>Video not found</h1>
+      <p>The link may be wrong, or the video has been removed.</p>
+    {% endif %}
+    <p><a href="/">Back to the blog</a></p>
+  </div>
+{% endif %}
+</body>
+</html>

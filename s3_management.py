@@ -1,5 +1,6 @@
 import boto3
 import os
+import mimetypes
 import logging
 from werkzeug.utils import secure_filename
 logger = logging.getLogger(__name__)
@@ -51,9 +52,13 @@ def create_folder(folder_name):
         folder_name += '/'
     s3.put_object(Bucket=bucket_name, Key=folder_name)
 def s3_upload_file(tempfile,filename,_bucket_name=bucket_name):
+    # Without a ContentType S3 stores binary/octet-stream, and desktop browsers
+    # download videos instead of playing them.
+    content_type, _ = mimetypes.guess_type(filename)
     s3.upload_fileobj(Fileobj=tempfile
                       ,Bucket=_bucket_name
-                      ,Key=secure_filename(filename))
+                      ,Key=secure_filename(filename)
+                      ,ExtraArgs={'ContentType': content_type} if content_type else None)
 
 def s3_object_size(key, _bucket_name=bucket_name):
     """Size in bytes of an object, or None if it doesn't exist."""

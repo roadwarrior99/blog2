@@ -17,6 +17,7 @@
   .up-preview { margin-top:12px; }
   .up-preview img, .up-preview video { max-width:100%; max-height:320px; border-radius:6px; display:block; }
   .up-warn { background:#fdf3e1; border:1px solid #f0c987; color:#8a5a00; padding:10px 14px; border-radius:6px; max-width:760px; }
+  .up-label { font-size:.78rem; color:var(--muted); margin:8px 0 4px; }
   .up-nav { margin-top:20px; display:flex; gap:16px; flex-wrap:wrap; }
 </style>
 
@@ -42,9 +43,17 @@
         {% if item.size is not none %}{{ item.size | filesizeformat }}{% else %}⚠️ not found in the bucket yet{% endif %}
         {% if item.expires_at %} · expires {{ item.expires_at }}{% endif %}
       </div>
+      {% if item.watch_url and item.size is not none %}
+        <div class="up-label">Watch page (plays on desktop too)</div>
+        <div class="up-link">
+          <input type="text" readonly value="{{ item.watch_url }}" onclick="this.select()" aria-label="Watch page for {{ item.key }}">
+          <button type="button" class="up-copy" data-copy="{{ item.watch_url }}">Copy link</button>
+        </div>
+        <div class="up-label">Direct file</div>
+      {% endif %}
       <div class="up-link">
         <input type="text" readonly value="{{ url }}" onclick="this.select()" aria-label="Public URL for {{ item.key }}">
-        <button type="button" class="up-copy" data-url="{{ url }}">Copy link</button>
+        <button type="button" class="up-copy" data-copy="{{ url }}">Copy link</button>
       </div>
       {% if item.size is not none and (item.is_image or item.is_video) %}
         <div class="up-preview">
@@ -68,25 +77,5 @@
   <a href="/post">Posts</a>
 </div>
 
-<script>
-  document.querySelectorAll('.up-copy').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var url = btn.dataset.url;
-      var input = btn.parentNode.querySelector('input');
-      function done() {
-        btn.textContent = 'Copied ✓';
-        btn.classList.add('done');
-        setTimeout(function () { btn.textContent = 'Copy link'; btn.classList.remove('done'); }, 2000);
-      }
-      // navigator.clipboard needs a secure context; fall back to selecting the field.
-      if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(url).then(done, function () { input.select(); document.execCommand('copy'); done(); });
-      } else {
-        input.select();
-        document.execCommand('copy');
-        done();
-      }
-    });
-  });
-</script>
+<script src="{{ url_for('static', filename='copy-link.js') }}"></script>
 {% endblock %}

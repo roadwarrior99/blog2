@@ -1,0 +1,116 @@
+{% extends 'base.html' %}
+
+{% block title %}Import TikTok{% endblock %}
+
+{% block content %}
+<style>
+  .tt-result { display:flex; gap:16px; background:var(--surface); border:1px solid var(--border);
+               border-radius:var(--radius); padding:14px 16px; margin:12px 0 24px; max-width:760px; }
+  .tt-thumb { width:96px; aspect-ratio:9/16; object-fit:cover; border-radius:6px; flex-shrink:0; background:#000; }
+  .tt-body { flex:1; min-width:0; }
+  .tt-title { font-weight:600; word-break:break-word; display:-webkit-box; -webkit-line-clamp:2;
+              -webkit-box-orient:vertical; overflow:hidden; }
+  .tt-meta { font-size:.82rem; color:var(--muted); margin:2px 0 8px; }
+  .tt-label { font-size:.78rem; color:var(--muted); margin:8px 0 4px; }
+  .tt-link { display:flex; gap:8px; }
+  .tt-link input { flex:1; min-width:0; padding:8px; border:1px solid var(--border); border-radius:5px;
+                   font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:.85rem; }
+  .tt-copy { padding:8px 16px; background:var(--brand); color:#fff; border:none; border-radius:5px;
+             cursor:pointer; white-space:nowrap; min-width:92px; }
+  .tt-copy.done { background:#2e7d32; }
+  .tt-copy.secondary { background:transparent; color:var(--brand); border:1px solid var(--border); }
+  @media (max-width: 520px) { .tt-result { flex-direction:column; } .tt-thumb { width:120px; } }
+</style>
+
+<h2>Import TikTok</h2>
+
+{% if imported %}
+  {% if imported.size is none %}
+    <p style="background:#fdf3e1;border:1px solid #f0c987;color:#8a5a00;padding:10px 14px;border-radius:6px;max-width:760px;">
+      {{ imported.key }} isn't in the bucket. The import may have failed or the file was removed.
+    </p>
+  {% else %}
+    <div class="tt-result">
+      {% if imported.thumb_url %}<img class="tt-thumb" src="{{ imported.thumb_url }}" alt="">{% endif %}
+      <div class="tt-body">
+        <div class="tt-title">{{ imported.title or imported.key }}</div>
+        <div class="tt-meta">
+          {% if imported.uploader %}@{{ imported.uploader }} · {% endif %}{{ imported.size | filesizeformat }}
+          · {% if imported.expires_at %}expires {{ imported.expires_at }}{% else %}no expiration{% endif %}
+        </div>
+        <div class="tt-label">Watch page (best for sharing, plays on desktop)</div>
+        <div class="tt-link">
+          <input type="text" readonly value="{{ imported.watch_url }}" onclick="this.select()" aria-label="Watch page link">
+          <button type="button" class="tt-copy" data-copy="{{ imported.watch_url }}">Copy link</button>
+        </div>
+        <div class="tt-label">Direct mp4</div>
+        <div class="tt-link">
+          <input type="text" readonly value="{{ imported.file_url }}" onclick="this.select()" aria-label="Direct file link">
+          <button type="button" class="tt-copy secondary" data-copy="{{ imported.file_url }}">Copy link</button>
+        </div>
+        <div class="tt-meta" style="margin-top:10px;"><a href="{{ imported.watch_url }}" target="_blank" rel="noopener">Open watch page ↗</a></div>
+      </div>
+    </div>
+  {% endif %}
+  <h3>Import another</h3>
+{% else %}
+  <p style="color:var(--muted);max-width:640px;">
+      Paste a TikTok link. The server downloads the video and publishes it to the
+      public bucket with a shareable watch page.
+  </p>
+{% endif %}
+
+{% if error %}
+<p style="background:#fde8e8;border:1px solid #f5b7b1;color:#c0392b;padding:10px 14px;border-radius:6px;max-width:640px;">{{ error }}</p>
+{% endif %}
+
+<form id="tiktok-form" action="{{ url_for('tiktok_import_submit') }}" method="POST">
+    <label for="url">TikTok link:</label><br>
+    <input type="url" id="url" name="url" value="{{ url or '' }}" required {% if not imported %}autofocus{% endif %}
+           placeholder="https://www.tiktok.com/@user/video/..." style="width:100%;max-width:640px;"><br>
+
+    <label for="new_filename">Filename (optional, defaults to tiktok_&lt;user&gt;_&lt;id&gt;.mp4):</label><br>
+    <input type="text" id="new_filename" name="new_filename" value="{{ new_filename or '' }}" style="width:100%;max-width:640px;"
+           autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="url"><br>
+    <div id="fn-preview" class="tt-meta" aria-live="polite"></div>
+
+    <label for="expires_at">Expires (clear it to keep the file forever):</label><br>
+    <input type="date" id="expires_at" name="expires_at" value="{{ default_expires }}"><br>
+
+    <input type="submit" id="tiktok-submit" value="Import">
+</form>
+
+<script src="{{ url_for('static', filename='copy-link.js') }}"></script>
+<script>
+  // Mirror werkzeug's secure_filename + the server's ".mp4" rule, so phone
+  // keyboards that rewrite the text (autocorrect, text replacement) are visible
+  // before the import runs.
+  (function () {
+    var input = document.getElementById('new_filename');
+    var preview = document.getElementById('fn-preview');
+    function secureFilename(name) {
+      name = name.normalize('NFKD').replace(/[^\x00-\x7F]/g, '');
+      name = name.replace(/\//g, ' ').trim().split(/\s+/).join('_');
+      return name.replace(/[^A-Za-z0-9_.-]/g, '').replace(/^[._]+|[._]+$/g, '');
+    }
+    function update() {
+      var typed = input.value.trim();
+      if (!typed) {
+        preview.textContent = 'Will be saved as: tiktok_<user>_<id>.mp4';
+        return;
+      }
+      var stem = secureFilename(typed.replace(/\.mp4$/i, ''));
+      preview.textContent = stem ? 'Will be saved as: ' + stem + '.mp4' : "That filename isn't usable.";
+    }
+    input.addEventListener('input', update);
+    input.addEventListener('change', update);
+    update();
+  })();
+
+  document.getElementById('tiktok-form').addEventListener('submit', function () {
+    const btn = document.getElementById('tiktok-submit');
+    btn.disabled = true;
+    btn.value = 'Downloading…';
+  });
+</script>
+{% endblock %}

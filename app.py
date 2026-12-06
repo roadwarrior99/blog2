@@ -33,6 +33,8 @@ from dotenv import load_dotenv
 import image_processing
 import range_retro
 import fregata_archive
+import tiktok_import
+import shutil
 from botocore.exceptions import ClientError
 import tempfile
 from watchtower import CloudWatchLogHandler
@@ -138,9 +140,31 @@ def ensure_expiration_table():
 
 
 
+def ensure_shared_video_table():
+    """Watch-page metadata for videos (filled in by the TikTok importer)."""
+    conn = sqlite3.connect(db_path)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS shared_video (
+            s3_key TEXT PRIMARY KEY,
+            title TEXT,
+            uploader TEXT,
+            channel TEXT,
+            source_url TEXT,
+            thumb_key TEXT,
+            width INTEGER,
+            height INTEGER,
+            duration REAL,
+            created_at TEXT NOT NULL
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
 #server_session = session(app)
 
 ensure_expiration_table()
+ensure_shared_video_table()
 range_retro.ensure_tables(db_path)
 
 
@@ -547,6 +571,148 @@ def fregata_media(key):
     return flask.Response(body, status=status, headers=headers, direct_passthrough=True)
 
 
+CDN_PUBLIC_BASE = os.environ.get("CDN_PUBLIC_BASE", "https://pub.cmh.sh/").rstrip("/") + "/"
+VIDEO_EXTENSIONS = ('mp4', 'webm', 'mov')
+THUMB_SUFFIX = "_thumb.jpg"  # poster/og:image saved by the TikTok importer
+
+
+def watch_url(key):
+    base_url = os.environ.get("APP_BASE_URL", request.host_url.rstrip("/"))
+    return base_url + url_for('watch_video', key=key)
+
+
+def default_tiktok_expiration():
+    return (datetime.date.today() + datetime.timedelta(days=tiktok_import.DEFAULT_EXPIRATION_DAYS)).isoformat()
+
+
+@app.route('/public_content/tiktok', methods=['GET'])
+@flask_login.login_required
+def tiktok_import_page():
+    imported = None
+    key = secure_filename(request.args.get('imported', ''))
+    if key:
+        conn = sqlite3.connect(db_path)
+        exp = conn.execute("SELECT expires_at FROM media_expiration WHERE s3_key=?", [key]).fetchone()
+        meta = conn.execute("SELECT title, uploader, thumb_key FROM shared_video WHERE s3_key=?", [key]).fetchone()
+        conn.close()
+        imported = {
+            'key': key,
+            'size': s3_object_size(key),
+            'expires_at': exp[0] if exp else None,
+            'title': meta[0] if meta else '',
+            'uploader': meta[1] if meta else '',
+            'thumb_url': CDN_PUBLIC_BASE + meta[2] if meta and meta[2] else None,
+            'watch_url': watch_url(key),
+            'file_url': CDN_PUBLIC_BASE + key,
+        }
+    return render_template("tiktok_import.html", default_expires=default_tiktok_expiration(), imported=imported)
+
+
+@app.route('/public_content/tiktok', methods=['POST'])
+@flask_login.login_required
+def tiktok_import_submit():
+    """Download a TikTok video server-side and publish it like any other upload."""
+    url = request.form.get('url', '').strip()
+    new_filename = request.form.get('new_filename', '').strip()
+    expires_at = request.form.get('expires_at', '').strip()
+    # Phone keyboards have rewritten this field before; log exactly what arrived.
+    logger.info(f"TikTok import filename field: {new_filename!r} (User-Agent: {request.headers.get('User-Agent')})")
+
+    def fail(message):
+        return render_template("tiktok_import.html", error=message, url=url, new_filename=new_filename,
+                               default_expires=expires_at or default_tiktok_expiration()), 400
+
+    workdir = tempfile.mkdtemp(prefix='tiktok_')
+    try:
+        try:
+            path, suggested_key, info, thumb_path = tiktok_import.download(url, workdir)
+        except tiktok_import.TikTokImportError as e:
+            return fail(str(e))
+        key = suggested_key
+        if new_filename:
+            # Sanitize only the stem, so a name with nothing usable in it is
+            # rejected instead of becoming a bare "mp4".
+            ext = os.path.splitext(suggested_key)[1]
+            stem = new_filename[:-len(ext)] if new_filename.lower().endswith(ext.lower()) else new_filename
+            stem = secure_filename(stem)
+            if not stem:
+                return fail("That filename isn't usable.")
+            key = stem + ext
+        with open(path, 'rb') as fh:
+            s3_upload_file(fh, key)
+        thumb_key = None
+        if thumb_path:
+            thumb_key = key.rsplit('.', 1)[0] + THUMB_SUFFIX
+            with open(thumb_path, 'rb') as fh:
+                s3_upload_file(fh, thumb_key)
+        logger.info(f"TikTok {info.get('id')} from {url} uploaded as {key}")
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+    meta = tiktok_import.metadata(info)
+    conn = sqlite3.connect(db_path)
+    conn.execute("""
+        INSERT OR REPLACE INTO shared_video
+            (s3_key, title, uploader, channel, source_url, thumb_key, width, height, duration, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, [key, meta['title'], meta['uploader'], meta['channel'], meta['source_url'], thumb_key,
+          meta['width'], meta['height'], meta['duration'], datetime.datetime.utcnow().isoformat()])
+    if expires_at:
+        conn.execute("""
+            INSERT INTO media_expiration (s3_key, expires_at, created_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(s3_key) DO UPDATE SET expires_at=excluded.expires_at
+        """, [key, expires_at, datetime.datetime.utcnow().isoformat()])
+        logger.info(f"Expiration set on TikTok import for {key}: {expires_at}")
+    else:
+        # Re-importing without a date should keep the file, so drop any old expiry.
+        conn.execute("DELETE FROM media_expiration WHERE s3_key=?", [key])
+    conn.commit()
+    conn.close()
+    # Redirect (not render) so a refresh doesn't re-download.
+    return redirect(url_for('tiktok_import_page', imported=key))
+
+
+@app.route('/v/<path:key>', methods=['GET'])
+def watch_video(key):
+    """Public watch page for a video in the CDN bucket.
+
+    The bare mp4 link works on phones, but desktop browsers often download it.
+    This wraps it in a player with link-preview tags.
+    """
+    ext = key.rsplit('.', 1)[-1].lower() if '.' in key else ''
+    if ext not in VIDEO_EXTENSIONS or key != secure_filename(key):
+        return render_template("watch_video.html", missing=True), 404
+    conn = sqlite3.connect(db_path)
+    exp = conn.execute("SELECT expires_at FROM media_expiration WHERE s3_key=?", [key]).fetchone()
+    meta = conn.execute("""SELECT title, uploader, channel, source_url, thumb_key, width, height
+                           FROM shared_video WHERE s3_key=?""", [key]).fetchone()
+    conn.close()
+    expires_at = exp[0] if exp else None
+    # Cleanup runs from cron, so an expired file may still be in the bucket for a while.
+    if expires_at and expires_at <= datetime.datetime.utcnow().strftime('%Y-%m-%d'):
+        return render_template("watch_video.html", expired=True), 410
+    if s3_object_size(key) is None:
+        return render_template("watch_video.html", missing=True), 404
+    title, uploader, channel, source_url, thumb_key, width, height = meta or ('', '', '', '', None, None, None)
+    video = {
+        'key': key,
+        'file_url': CDN_PUBLIC_BASE + key,
+        'content_type': {'mp4': 'video/mp4', 'webm': 'video/webm', 'mov': 'video/quicktime'}[ext],
+        'title': title or '',
+        'uploader': uploader or '',
+        'channel': channel or '',
+        'source_url': source_url or '',
+        'thumb_url': CDN_PUBLIC_BASE + thumb_key if thumb_key else None,
+        # Default to TikTok's 9:16 when we don't know the real size.
+        'width': width or 720,
+        'height': height or 1280,
+        'expires_at': expires_at,
+        'page_url': watch_url(key),
+    }
+    return render_template("watch_video.html", video=video)
+
+
 def allowed_file(filename):
     return '.' in filename and \
            filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
@@ -712,6 +878,7 @@ def public_content_uploaded():
             'expires_at': row[0] if row else None,
             'is_image': ext in ['jpg', 'jpeg', 'png', 'gif', 'webp'],
             'is_video': ext in ['mp4', 'webm'],
+            'watch_url': watch_url(key) if ext in VIDEO_EXTENSIONS and not remux else None,
         })
     conn.close()
     return render_template("upload_done.html", items=items, remux=remux)
@@ -938,7 +1105,9 @@ def cleanup_expired_media():
             s3_remove_file(s3_key)
             # Drop the generated preview GIF too, or it lingers in the bucket.
             s3_remove_file(s3_key.rsplit('.', 1)[0] + PREVIEW_SUFFIX)
+            s3_remove_file(s3_key.rsplit('.', 1)[0] + THUMB_SUFFIX)
             conn.execute("DELETE FROM media_expiration WHERE s3_key=?", [s3_key])
+            conn.execute("DELETE FROM shared_video WHERE s3_key=?", [s3_key])
             deleted.append(s3_key)
             logger.info(f"Expired media deleted: {s3_key}")
         except Exception as e:

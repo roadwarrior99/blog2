@@ -245,7 +245,7 @@ label {
     font-size: 0.9rem;
 }
 
-input[type="text"], input[type="date"], textarea {
+input[type="text"], input[type="url"], input[type="date"], textarea {
     width: 100%;
     padding: 9px 12px;
     margin-bottom: 12px;
@@ -255,7 +255,7 @@ input[type="text"], input[type="date"], textarea {
     transition: border-color .15s;
 }
 
-input[type="text"]:focus, input[type="date"]:focus, textarea:focus {
+input[type="text"]:focus, input[type="url"]:focus, input[type="date"]:focus, textarea:focus {
     outline: none;
     border-color: var(--brand);
     box-shadow: 0 0 0 3px rgba(0,95,153,.12);
