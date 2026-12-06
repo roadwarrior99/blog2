@@ -1,4 +1,4 @@
-FROM public.ecr.aws/nginx/nginx
+FROM public.ecr.aws/nginx/nginx:1.31.10
 COPY nginx.conf /etc/nginx/nginx.conf
 RUN mkdir /tmp/ssl && mkdir -p /var/www/certbot
 RUN apt-get update -qq && apt-get install -y certbot python3-certbot-nginx cron openssl awscli && rm -rf /var/lib/apt/lists/*
